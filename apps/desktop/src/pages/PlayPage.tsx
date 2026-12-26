@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
+  AlertTriangle,
   Download,
   Loader2,
   Play,
   Settings2,
   Square,
+  Terminal,
+  Trash2,
 } from "lucide-react";
 import type {
   InstallProgressEvent,
@@ -39,6 +42,12 @@ export function PlayPage({ onNavigate }: PlayPageProps) {
   const [launching, setLaunching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [logs, setLogs] = useState<{ stream: string; line: string }[]>([]);
+  const [showConsole, setShowConsole] = useState(false);
+  const [crashInfo, setCrashInfo] = useState<{
+    exitCode: number | null;
+    message?: string | null;
+  } | null>(null);
 
   const refreshStatus = useCallback(async () => {
     if (!desktop) return;
@@ -60,6 +69,7 @@ export function PlayPage({ onNavigate }: PlayPageProps) {
 
     let unlistenInstall: (() => void) | undefined;
     let unlistenProc: (() => void) | undefined;
+    let unlistenLog: (() => void) | undefined;
 
     void listen<InstallProgressEvent>("install://progress", (e) => {
       setInstallProgress(e.payload);
@@ -68,6 +78,15 @@ export function PlayPage({ onNavigate }: PlayPageProps) {
     });
 
     void listen<ProcessStatusEvent>("process://status", (e) => {
+      if (e.payload.state === "crashed") {
+        setCrashInfo({
+          exitCode: e.payload.exitCode ?? null,
+          message: e.payload.message ?? null,
+        });
+        setShowConsole(true);
+      } else if (e.payload.state === "running" || e.payload.state === "starting") {
+        setCrashInfo(null);
+      }
       if (
         e.payload.state === "running" ||
         e.payload.state === "exited" ||
@@ -81,9 +100,22 @@ export function PlayPage({ onNavigate }: PlayPageProps) {
       unlistenProc = fn;
     });
 
+    void listen<{ instanceId: string; stream: string; line: string }>(
+      "process://log",
+      (e) => {
+        setLogs((prev) => {
+          const next = [...prev, { stream: e.payload.stream, line: e.payload.line }];
+          return next.length > 250 ? next.slice(next.length - 250) : next;
+        });
+      },
+    ).then((fn) => {
+      unlistenLog = fn;
+    });
+
     return () => {
       unlistenInstall?.();
       unlistenProc?.();
+      unlistenLog?.();
     };
   }, [desktop, refreshStatus]);
 
@@ -107,6 +139,8 @@ export function PlayPage({ onNavigate }: PlayPageProps) {
     setBusy(true);
     setLaunching(true);
     setError(null);
+    setCrashInfo(null);
+    setLogs([]);
     try {
       await launcherApi.launchMinecraft();
       await refreshStatus();
@@ -270,7 +304,73 @@ export function PlayPage({ onNavigate }: PlayPageProps) {
               <Settings2 className="h-4 w-4" />
               Memoria y Pantalla
             </Button>
+            <Button
+              variant="ghost"
+              onClick={() => setShowConsole((prev) => !prev)}
+            >
+              <Terminal className="h-4 w-4" />
+              {showConsole ? "Ocultar registro" : "Registro del juego"}
+            </Button>
           </div>
+
+          {crashInfo && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-semibold text-rose-300">
+                  Minecraft se cerró inesperadamente
+                  {crashInfo.exitCode !== null
+                    ? ` (código ${crashInfo.exitCode})`
+                    : ""}
+                </p>
+                <p className="text-rose-200/80">
+                  {crashInfo.message ||
+                    "Revisa el registro integrado abajo para ver los últimos mensajes antes del cierre."}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {showConsole && (
+            <div className="rounded-xl border border-white/[0.08] bg-[#06070a] overflow-hidden">
+              <div className="flex items-center justify-between border-b border-white/[0.06] px-3.5 py-2">
+                <span className="text-xs font-medium text-zinc-300 flex items-center gap-2">
+                  <Terminal className="h-3.5 w-3.5 text-emerald-400" />
+                  Registro de Minecraft ({logs.length} líneas)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setLogs([])}
+                  className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200 transition-colors"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Limpiar
+                </button>
+              </div>
+              <div className="max-h-64 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed space-y-0.5">
+                {logs.length === 0 ? (
+                  <p className="text-zinc-500">
+                    Inicia Minecraft para ver aquí la salida y cualquier reporte de error en tiempo real.
+                  </p>
+                ) : (
+                  logs.map((entry, idx) => (
+                    <div
+                      key={idx}
+                      className={
+                        entry.stream === "stderr" ||
+                        entry.line.includes("ERROR") ||
+                        entry.line.includes("Exception")
+                          ? "text-rose-300 whitespace-pre-wrap break-all"
+                          : "text-zinc-300 whitespace-pre-wrap break-all"
+                      }
+                    >
+                      {entry.line}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

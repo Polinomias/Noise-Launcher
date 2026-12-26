@@ -90,10 +90,17 @@ export function PlayerAvatar({
   size = 36,
   className,
 }: PlayerAvatarProps) {
+  const safeAvatarUrl =
+    avatarUrl?.trim().replace(/^http:\/\//i, "https://") ?? "";
+  const resolvedPremiumUrl =
+    safeAvatarUrl ||
+    (accountType === "premium" && username
+      ? `https://mc-heads.net/skin/${encodeURIComponent(username)}`
+      : "");
   const isPremiumWithSkin =
-    accountType === "premium" && Boolean(avatarUrl && avatarUrl.trim().length > 0);
+    accountType === "premium" && Boolean(resolvedPremiumUrl);
 
-  if (isPremiumWithSkin && avatarUrl) {
+  if (isPremiumWithSkin && resolvedPremiumUrl) {
     const sheetWidth = size * 8;
     return (
       <div
@@ -108,7 +115,7 @@ export function PlayerAvatar({
         <div
           className="absolute inset-0"
           style={{
-            backgroundImage: `url("${avatarUrl}")`,
+            backgroundImage: `url("${resolvedPremiumUrl}")`,
             backgroundSize: `${sheetWidth}px auto`,
             backgroundPosition: `-${size}px -${size}px`,
             backgroundRepeat: "no-repeat",
@@ -118,7 +125,7 @@ export function PlayerAvatar({
         <div
           className="absolute inset-0"
           style={{
-            backgroundImage: `url("${avatarUrl}")`,
+            backgroundImage: `url("${resolvedPremiumUrl}")`,
             backgroundSize: `${sheetWidth}px auto`,
             backgroundPosition: `-${size * 5}px -${size}px`,
             backgroundRepeat: "no-repeat",

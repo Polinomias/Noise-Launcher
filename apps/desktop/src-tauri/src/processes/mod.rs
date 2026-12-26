@@ -33,6 +33,14 @@ pub struct ProcessStatusEvent {
     pub message: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessLogEvent {
+    pub instance_id: String,
+    pub stream: String,
+    pub line: String,
+}
+
 struct ActiveProcess {
     pid: Option<u32>,
     child: Arc<Mutex<Child>>,
@@ -63,16 +71,18 @@ impl ProcessManager {
     }
 
     /// Spawns a process for `instance_id` and monitors its lifecycle asynchronously.
-    pub async fn spawn_instance<F>(
+    pub async fn spawn_instance<F, L>(
         &self,
         instance_id: String,
         program: &Path,
         args: &[String],
         working_dir: &Path,
         on_status: F,
+        on_log: L,
     ) -> LauncherResult<Option<u32>>
     where
         F: Fn(ProcessStatusEvent) + Send + Sync + 'static,
+        L: Fn(ProcessLogEvent) + Send + Sync + 'static,
     {
         if self.is_running(&instance_id).await {
             return Err(LauncherError::Validation(format!(
@@ -94,6 +104,11 @@ impl ProcessManager {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(false);
+        #[cfg(windows)]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
 
         let mut child = cmd.spawn().map_err(|err| {
             LauncherError::Internal(format!(
@@ -129,22 +144,36 @@ impl ProcessManager {
             message: None,
         });
 
+        let log_cb = Arc::new(on_log);
+
         if let Some(out) = stdout {
             let id_clone = instance_id.clone();
+            let log_out = Arc::clone(&log_cb);
             tokio::spawn(async move {
                 let mut lines = BufReader::new(out).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
                     info!(instance = %id_clone, stream = "stdout", "{line}");
+                    log_out(ProcessLogEvent {
+                        instance_id: id_clone.clone(),
+                        stream: "stdout".to_string(),
+                        line,
+                    });
                 }
             });
         }
 
         if let Some(err) = stderr {
             let id_clone = instance_id.clone();
+            let log_err = Arc::clone(&log_cb);
             tokio::spawn(async move {
                 let mut lines = BufReader::new(err).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
                     warn!(instance = %id_clone, stream = "stderr", "{line}");
+                    log_err(ProcessLogEvent {
+                        instance_id: id_clone.clone(),
+                        stream: "stderr".to_string(),
+                        line,
+                    });
                 }
             });
         }

@@ -169,12 +169,12 @@ impl AuthService {
             .skins
             .into_iter()
             .find(|s| s.state.eq_ignore_ascii_case("ACTIVE"))
-            .map(|s| s.url);
+            .map(|s| s.url.replacen("http://", "https://", 1));
         let cape_url = mc_profile
             .capes
             .into_iter()
             .find(|c| c.state.eq_ignore_ascii_case("ACTIVE"))
-            .map(|c| c.url);
+            .map(|c| c.url.replacen("http://", "https://", 1));
 
         let profile = UserProfile {
             id: mc_profile.id.clone(),

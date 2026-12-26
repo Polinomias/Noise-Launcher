@@ -548,7 +548,7 @@ impl MinecraftEngine {
     }
 
     /// Launches an installed Minecraft 1.20.1 Forge instance via `ProcessManager`.
-    pub async fn launch_forge_1201<F>(
+    pub async fn launch_forge_1201<F, L>(
         &self,
         instance_id: &str,
         settings: &LauncherSettings,
@@ -556,9 +556,11 @@ impl MinecraftEngine {
         premium_token: Option<String>,
         processes: &ProcessManager,
         on_status: F,
+        on_log: L,
     ) -> LauncherResult<Option<u32>>
     where
         F: Fn(ProcessStatusEvent) + Send + Sync + 'static,
+        L: Fn(crate::processes::ProcessLogEvent) + Send + Sync + 'static,
     {
         validate_instance_id(instance_id)?;
         let dir = self.instance_dir(instance_id);
@@ -717,6 +719,7 @@ impl MinecraftEngine {
                 &args,
                 &dir,
                 on_status,
+                on_log,
             )
             .await
     }

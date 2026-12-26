@@ -381,6 +381,7 @@ pub async fn launch_minecraft(
         None
     };
     let app_handle = app.clone();
+    let app_log = app.clone();
     let pid = state
         .minecraft()
         .launch_forge_1201(
@@ -391,6 +392,9 @@ pub async fn launch_minecraft(
             state.processes(),
             move |evt| {
                 let _ = app_handle.emit("process://status", evt);
+            },
+            move |log_evt| {
+                let _ = app_log.emit("process://log", log_evt);
             },
         )
         .await?;
