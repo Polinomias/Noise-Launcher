@@ -6,7 +6,7 @@ use tracing::info;
 
 use crate::auth::offline::OfflineProfile;
 use crate::auth::whitelist::{resolve_backend_url, WhitelistEntry};
-use crate::auth::{offline_to_user_profile, UserProfile};
+use crate::auth::{offline_to_user_profile, resolve_ms_client_id, UserProfile};
 use crate::config::LauncherSettings;
 use crate::downloads::DownloadProgressSnapshot;
 use crate::error::{CommandError, LauncherError};
@@ -148,13 +148,7 @@ pub async fn login_microsoft(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<UserProfile, CommandError> {
-    let client_id = std::env::var("NOISE_MS_CLIENT_ID").unwrap_or_default();
-    if client_id.trim().is_empty() {
-        return Err(LauncherError::Config(
-            "NOISE_MS_CLIENT_ID is not set. Configure your Microsoft Entra ID Client ID in the environment before signing in with WAM.".into(),
-        )
-        .into());
-    }
+    let client_id = resolve_ms_client_id();
 
     #[cfg(windows)]
     let parent_hwnd = window.hwnd().ok().map(|h| h.0 as i64);
@@ -264,7 +258,7 @@ pub async fn delete_offline_profile(
 
 #[tauri::command]
 pub async fn logout(state: State<'_, AppState>) -> Result<(), CommandError> {
-    let client_id = std::env::var("NOISE_MS_CLIENT_ID").ok();
+    let client_id = Some(resolve_ms_client_id());
     state.auth().logout_premium(client_id.as_deref()).await?;
     info!("Logged out of Microsoft session");
     Ok(())
@@ -373,7 +367,7 @@ pub async fn launch_minecraft(
 
     let settings = state.get_settings().await;
     let premium_token = if profile.account_type == "premium" {
-        let client_id = std::env::var("NOISE_MS_CLIENT_ID").unwrap_or_default();
+        let client_id = resolve_ms_client_id();
         Some(
             state
                 .auth()

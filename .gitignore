@@ -6,6 +6,7 @@ node_modules/
 target/
 **/target/
 apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/binaries/
 
 # Build outputs
 dist/

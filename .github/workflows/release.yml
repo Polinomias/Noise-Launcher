@@ -33,6 +33,17 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Publish NoiseAuthBridge sidecar
+        shell: pwsh
+        run: |
+          dotnet publish apps/auth-bridge/NoiseAuthBridge.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o apps/desktop/src-tauri/binaries
+          Copy-Item apps/desktop/src-tauri/binaries/NoiseAuthBridge.exe apps/desktop/src-tauri/binaries/NoiseAuthBridge-x86_64-pc-windows-msvc.exe -Force
+
       - name: Typecheck desktop
         run: pnpm --filter @noise/desktop typecheck
 

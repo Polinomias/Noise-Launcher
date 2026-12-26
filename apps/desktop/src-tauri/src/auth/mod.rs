@@ -290,6 +290,15 @@ impl AuthService {
     }
 }
 
+pub fn resolve_ms_client_id() -> String {
+    std::env::var("NOISE_MS_CLIENT_ID")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| option_env!("NOISE_MS_CLIENT_ID").map(str::to_string))
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "a578b5ad-ed98-432d-8383-3f7a7db9b863".to_string())
+}
+
 pub fn offline_to_user_profile(
     off: OfflineProfile,
     invitation_note: Option<String>,

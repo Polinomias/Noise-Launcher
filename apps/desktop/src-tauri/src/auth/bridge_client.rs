@@ -39,6 +39,10 @@ pub fn resolve_bridge_executable() -> Option<PathBuf> {
             if sibling.exists() {
                 return Some(sibling);
             }
+            let in_resources = dir.join("resources").join("NoiseAuthBridge.exe");
+            if in_resources.exists() {
+                return Some(in_resources);
+            }
         }
     }
 
@@ -86,15 +90,19 @@ pub async fn invoke_bridge(
         "Spawning NoiseAuthBridge process"
     );
 
-    let mut child = Command::new(&exe)
-        .args(["--pipe", &pipe_name])
+    let mut cmd = Command::new(&exe);
+    cmd.args(["--pipe", &pipe_name])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|err| {
-            LauncherError::Internal(format!("Failed to launch auth bridge: {err}"))
-        })?;
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().map_err(|err| {
+        LauncherError::Internal(format!("Failed to launch auth bridge: {err}"))
+    })?;
 
     let pid = child.id();
     info!(pid = ?pid, pipe = %pipe_name, "NoiseAuthBridge spawned");
