@@ -46,19 +46,23 @@ fn build_updater(
     channel: &UpdateChannel,
 ) -> LauncherResult<tauri_plugin_updater::Updater> {
     let channel_str = channel_to_str(channel);
-    let backend_endpoint_str = format!(
-        "{}/launcher/releases/tauri/{{{{target}}}}/{{{{arch}}}}/{{{{current_version}}}}?channel={channel_str}",
-        backend_base_url.trim_end_matches('/')
-    );
     let github_url = GITHUB_RELEASES_ENDPOINT
         .parse::<tauri::Url>()
         .map_err(|err| LauncherError::Internal(format!("Invalid GitHub updater URL: {err}")))?;
-    let backend_url = backend_endpoint_str
-        .parse::<tauri::Url>()
-        .map_err(|err| LauncherError::Internal(format!("Invalid updater endpoint URL: {err}")))?;
+
+    let mut endpoints = vec![github_url];
+    if backend_base_url.starts_with("https://") {
+        let backend_endpoint_str = format!(
+            "{}/launcher/releases/tauri/{{{{target}}}}/{{{{arch}}}}/{{{{current_version}}}}?channel={channel_str}",
+            backend_base_url.trim_end_matches('/')
+        );
+        if let Ok(backend_url) = backend_endpoint_str.parse::<tauri::Url>() {
+            endpoints.push(backend_url);
+        }
+    }
 
     app.updater_builder()
-        .endpoints(vec![github_url, backend_url])
+        .endpoints(endpoints)
         .map_err(|err| LauncherError::Internal(format!("Failed to configure updater endpoint: {err}")))?
         .build()
         .map_err(|err| LauncherError::Internal(format!("Failed to initialize updater: {err}")))

@@ -43,8 +43,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIwRUM2RkVCQkQ4MzdBRjYKUldUMmVvTzk2Mi9zSU55d1dzSlI2Z2ZzWFNQWEVyVFRVWUx2OEVHRDRGQUdqNGpnZGVsV2hvbTYK",
       "endpoints": [
-        "https://github.com/Polinomias/Noise-Launcher/releases/latest/download/latest.json",
-        "http://localhost:3000/launcher/releases/tauri/{{target}}/{{arch}}/{{current_version}}"
+        "https://github.com/Polinomias/Noise-Launcher/releases/latest/download/latest.json"
       ]
     }
   }
