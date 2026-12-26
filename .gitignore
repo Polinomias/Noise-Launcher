@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Rust / Tauri
+target/
+**/target/
+apps/desktop/src-tauri/gen/
+
+# Build outputs
+dist/
+build/
+*.log
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+keys/
+*.key
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

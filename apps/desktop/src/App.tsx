@@ -1,0 +1,231 @@
+import { useEffect, useState } from "react";
+import { AlertCircle, ArrowUpCircle, MailCheck } from "lucide-react";
+import { LoginScreen } from "@/components/auth/LoginScreen";
+import { SplashScreen } from "@/components/auth/SplashScreen";
+import { Sidebar } from "@/components/layout/Sidebar";
+import { Button } from "@/components/ui/button";
+import { useLauncherCore, type NavSection } from "@/hooks/useLauncherCore";
+import { DownloadsPage } from "@/pages/DownloadsPage";
+import { HomePage } from "@/pages/HomePage";
+import { PlayPage } from "@/pages/PlayPage";
+import { ProfilePage } from "@/pages/ProfilePage";
+import { SettingsPage } from "@/pages/SettingsPage";
+import { VersionsPage } from "@/pages/VersionsPage";
+import { WhitelistPage } from "@/pages/WhitelistPage";
+
+export function App() {
+  const [activeSection, setActiveSection] = useState<NavSection>("home");
+  const [forceLoginScreen, setForceLoginScreen] = useState(false);
+  const [dismissedNoteKey, setDismissedNoteKey] = useState<string | null>(null);
+  const core = useLauncherCore();
+
+  useEffect(() => {
+    if (!core.activeProfile) {
+      setDismissedNoteKey(null);
+    }
+  }, [core.activeProfile]);
+
+  if (core.loading) {
+    return <SplashScreen message="Iniciando Noise Launcher..." />;
+  }
+
+  if (core.isDesktopRuntime && (!core.activeProfile || forceLoginScreen)) {
+    return (
+      <LoginScreen
+        core={{
+          ...core,
+          setActiveProfile: (profile) => {
+            setDismissedNoteKey(null);
+            core.setActiveProfile(profile);
+            if (profile) {
+              setForceLoginScreen(false);
+            }
+          },
+        }}
+      />
+    );
+  }
+
+  const noteText = core.activeProfile?.invitationNote?.trim() ?? "";
+  const noteKey = core.activeProfile
+    ? `${core.activeProfile.id}:${noteText}`
+    : null;
+  const showInvitationModal =
+    Boolean(noteText) && noteKey !== null && dismissedNoteKey !== noteKey;
+
+  const showUpdateModal =
+    Boolean(core.launcherUpdate?.updateAvailable) &&
+    core.dismissedUpdateVersion !== core.launcherUpdate?.latestVersion;
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-[#08090c] text-zinc-100">
+      <Sidebar
+        activeSection={activeSection}
+        onSelectSection={setActiveSection}
+        version={core.info?.version ?? "0.1.0"}
+        activeProfile={core.activeProfile}
+        onSwitchAccount={() => setForceLoginScreen(true)}
+      />
+
+      <main className="relative flex-1 overflow-y-auto">
+        <div
+          aria-hidden
+          className="pointer-events-none fixed right-0 top-0 h-80 w-80 rounded-full bg-emerald-500/[0.04] blur-[120px]"
+        />
+        <div className="relative z-10 mx-auto max-w-5xl p-7 space-y-6">
+          {core.error && (
+            <div className="flex items-center gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{core.error}</span>
+            </div>
+          )}
+
+          {activeSection === "home" && (
+            <HomePage core={core} onNavigate={setActiveSection} />
+          )}
+          {activeSection === "play" && (
+            <PlayPage onNavigate={setActiveSection} />
+          )}
+          {activeSection === "versions" && (
+            <VersionsPage
+              onNavigate={setActiveSection}
+              isAdmin={
+                core.activeProfile?.username.toLowerCase() === "xpolinomias"
+              }
+            />
+          )}
+          {activeSection === "profile" && (
+            <ProfilePage
+              onNavigate={setActiveSection}
+              onProfileUpdated={() => void core.refreshProfile()}
+            />
+          )}
+          {activeSection === "whitelist" && <WhitelistPage />}
+          {activeSection === "downloads" && (
+            <DownloadsPage onNavigate={setActiveSection} />
+          )}
+          {activeSection === "settings" && <SettingsPage core={core} />}
+        </div>
+      </main>
+
+      {showInvitationModal && noteKey && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+        >
+          <div className="noise-enter w-full max-w-md rounded-2xl border border-white/10 bg-[#0f1116] p-6 shadow-2xl shadow-black/80 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                <MailCheck className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-zinc-100">
+                  Mensaje de invitación
+                </h2>
+                <p className="text-xs text-zinc-400">
+                  Para {core.activeProfile?.username}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-white/[0.06] bg-[#08090c] p-4 text-sm text-zinc-200 leading-relaxed whitespace-pre-wrap">
+              {noteText}
+            </div>
+
+            <div className="flex justify-end">
+              <Button onClick={() => setDismissedNoteKey(noteKey)}>
+                Aceptar
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showUpdateModal && core.launcherUpdate && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div className="noise-enter w-full max-w-md rounded-2xl border border-white/10 bg-[#0f1116] p-6 shadow-2xl shadow-black/80 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                <ArrowUpCircle className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-zinc-100">
+                  Nueva actualización disponible
+                </h2>
+                <p className="text-xs text-zinc-400">
+                  v{core.launcherUpdate.currentVersion} → v
+                  {core.launcherUpdate.latestVersion}
+                </p>
+              </div>
+            </div>
+
+            {core.launcherUpdate.releaseNotes.trim() && (
+              <div className="max-h-40 overflow-y-auto rounded-xl border border-white/[0.06] bg-[#08090c] p-3.5 text-sm text-zinc-300 leading-relaxed whitespace-pre-wrap">
+                {core.launcherUpdate.releaseNotes}
+              </div>
+            )}
+
+            {core.installingUpdate && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs text-zinc-300">
+                  <span>
+                    {core.updateProgress?.phase === "installing"
+                      ? "Instalando y reiniciando..."
+                      : "Descargando actualización..."}
+                  </span>
+                  <span className="font-mono text-emerald-400">
+                    {Math.round(core.updateProgress?.percent ?? 0)}%
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full w-full origin-left rounded-full bg-emerald-500 transition-transform duration-150 ease-out"
+                    style={{
+                      transform: `scaleX(${Math.min(
+                        1,
+                        Math.max(0, (core.updateProgress?.percent ?? 0) / 100),
+                      )})`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {core.updateError && (
+              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                {core.updateError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2.5 pt-1">
+              {!core.launcherUpdate.mandatory && (
+                <Button
+                  variant="ghost"
+                  disabled={core.installingUpdate}
+                  onClick={core.dismissUpdatePrompt}
+                >
+                  Más tarde
+                </Button>
+              )}
+              <Button
+                disabled={core.installingUpdate}
+                onClick={() => void core.installLauncherUpdate()}
+              >
+                {core.installingUpdate
+                  ? "Actualizando..."
+                  : "Actualizar y reiniciar"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

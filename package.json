@@ -1,0 +1,17 @@
+{
+  "name": "noise-launcher-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Noise Launcher — Rust-powered Minecraft Launcher Ecosystem",
+  "scripts": {
+    "dev:desktop": "pnpm --filter @noise/desktop dev",
+    "build:desktop": "pnpm --filter @noise/desktop build",
+    "typecheck": "pnpm -r typecheck",
+    "tauri:dev": "pnpm --filter @noise/desktop tauri dev",
+    "tauri:build": "pnpm --filter @noise/desktop tauri build"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  }
+}
