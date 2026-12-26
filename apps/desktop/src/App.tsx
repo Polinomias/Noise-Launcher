@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { AlertCircle, ArrowUpCircle, MailCheck } from "lucide-react";
+import { AlertCircle, ArrowUpCircle, LogOut, MailCheck, RefreshCw } from "lucide-react";
+import { launcherApi } from "@/services/tauri";
 import { LoginScreen } from "@/components/auth/LoginScreen";
 import { SplashScreen } from "@/components/auth/SplashScreen";
 import { Sidebar } from "@/components/layout/Sidebar";
@@ -56,6 +57,45 @@ export function App() {
   const showUpdateModal =
     Boolean(core.launcherUpdate?.updateAvailable) &&
     core.dismissedUpdateVersion !== core.launcherUpdate?.latestVersion;
+
+  if (core.activeProfile && core.activeProfile.whitelisted === false) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-[#08090c] p-6 text-zinc-100">
+        <div className="noise-enter w-full max-w-md rounded-2xl border border-white/10 bg-[#0f1116] p-8 text-center shadow-2xl shadow-black/80 space-y-5">
+          <div className="space-y-2">
+            <h1 className="text-2xl font-bold tracking-tight text-rose-400">
+              Usuario no registrado
+            </h1>
+            <p className="text-sm text-zinc-300 leading-relaxed">
+              No has sido invitado a participar en alguna serie de Noise
+            </p>
+          </div>
+
+          <div className="flex items-center justify-center gap-3 pt-2">
+            <Button
+              variant="secondary"
+              onClick={() => void core.refreshProfile()}
+            >
+              <RefreshCw className="h-4 w-4" />
+              Verificar de nuevo
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                void launcherApi.logout().then(() => {
+                  core.setActiveProfile(null);
+                  setForceLoginScreen(true);
+                });
+              }}
+            >
+              <LogOut className="h-4 w-4" />
+              Cerrar sesión
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#08090c] text-zinc-100">

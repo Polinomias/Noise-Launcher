@@ -20,6 +20,10 @@ use offline::{OfflineProfile, OfflineProfileStore};
 use whitelist::WhitelistStore;
 use xbox::{authenticate_xbox_live, authorize_xsts};
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserProfile {
@@ -32,6 +36,8 @@ pub struct UserProfile {
     pub entitlement_verified: bool,
     #[serde(default)]
     pub invitation_note: Option<String>,
+    #[serde(default = "default_true")]
+    pub whitelisted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,6 +92,10 @@ impl AuthService {
         self.whitelist.verify_allowed(&self.http, username).await
     }
 
+    pub async fn check_whitelist_access(&self, username: &str) -> (bool, Option<String>) {
+        self.whitelist.check_access(&self.http, username).await
+    }
+
     /// Checks whether WAM is available via `NoiseAuthBridge.exe`.
     pub async fn check_wam_available(&self) -> LauncherResult<bool> {
         let resp = invoke_bridge("check_wam", None, None, None).await?;
@@ -120,10 +130,11 @@ impl AuthService {
         let ms_account_id = bridge_resp.account_id;
 
         let (mc_access_token, mut profile) = self.exchange_ms_token_for_mc(&ms_token).await?;
-        let note = self
+        let (allowed, note) = self
             .whitelist
-            .verify_allowed(&self.http, &profile.username)
-            .await?;
+            .check_access(&self.http, &profile.username)
+            .await;
+        profile.whitelisted = allowed;
         profile.invitation_note = note;
 
         *self.active_mc_token.write().await = Some(mc_access_token.clone());
@@ -185,6 +196,7 @@ impl AuthService {
             cape_url,
             entitlement_verified: true,
             invitation_note: None,
+            whitelisted: true,
         };
 
         Ok((mc_auth.access_token, profile))
@@ -198,16 +210,15 @@ impl AuthService {
         if self.premium_session_path.exists() {
             if let Ok(raw) = tokio::fs::read_to_string(&self.premium_session_path).await {
                 if let Ok(mut persisted) = serde_json::from_str::<PersistedPremiumSession>(&raw) {
-                    if let Ok(note) = self
+                    let (allowed, note) = self
                         .whitelist
-                        .verify_allowed(&self.http, &persisted.profile.username)
-                        .await
-                    {
-                        persisted.profile.invitation_note = note;
-                        *self.active_ms_account_id.write().await = persisted.ms_account_id;
-                        *self.active_premium.write().await = Some(persisted.profile.clone());
-                        return Ok(Some(persisted.profile));
-                    }
+                        .check_access(&self.http, &persisted.profile.username)
+                        .await;
+                    persisted.profile.whitelisted = allowed;
+                    persisted.profile.invitation_note = note;
+                    *self.active_ms_account_id.write().await = persisted.ms_account_id;
+                    *self.active_premium.write().await = Some(persisted.profile.clone());
+                    return Ok(Some(persisted.profile));
                 }
             }
         }
@@ -215,9 +226,8 @@ impl AuthService {
         let (active_id, profiles) = self.offline_store.list().await?;
         if let Some(id) = active_id {
             if let Some(off) = profiles.into_iter().find(|p| p.id == id) {
-                if let Ok(note) = self.whitelist.verify_allowed(&self.http, &off.username).await {
-                    return Ok(Some(offline_to_user_profile(off, note)));
-                }
+                let (allowed, note) = self.whitelist.check_access(&self.http, &off.username).await;
+                return Ok(Some(offline_to_user_profile(off, note, allowed)));
             }
         }
         Ok(None)
@@ -280,7 +290,11 @@ impl AuthService {
     }
 }
 
-pub fn offline_to_user_profile(off: OfflineProfile, invitation_note: Option<String>) -> UserProfile {
+pub fn offline_to_user_profile(
+    off: OfflineProfile,
+    invitation_note: Option<String>,
+    whitelisted: bool,
+) -> UserProfile {
     UserProfile {
         id: off.id.clone(),
         username: off.username,
@@ -290,5 +304,6 @@ pub fn offline_to_user_profile(off: OfflineProfile, invitation_note: Option<Stri
         cape_url: None,
         entitlement_verified: false,
         invitation_note,
+        whitelisted,
     }
 }

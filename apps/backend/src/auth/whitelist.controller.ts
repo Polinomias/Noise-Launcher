@@ -3,7 +3,7 @@ import { ApiTags } from "@nestjs/swagger";
 import { COLLECTIONS, FirebaseService } from "../firebase/firebase.service";
 
 const ADMIN_USERNAME = "xpolinomias";
-const NOT_INVITED_MESSAGE = "Tu no has sido invitado a ninguna serie de Noise";
+const NOT_INVITED_MESSAGE = "No has sido invitado a participar en alguna serie de Noise";
 
 @ApiTags("auth")
 @Controller("auth/whitelist")

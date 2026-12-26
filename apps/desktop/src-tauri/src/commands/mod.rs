@@ -175,14 +175,14 @@ pub async fn login_offline(
     username: String,
     local_skin_path: Option<String>,
 ) -> Result<UserProfile, CommandError> {
-    let note = state.auth().verify_whitelist(&username).await?;
+    let (allowed, note) = state.auth().check_whitelist_access(&username).await;
     let created = state
         .auth()
         .offline_store()
         .create(&username, local_skin_path)
         .await?;
     info!(username = %created.username, "Created offline profile");
-    Ok(offline_to_user_profile(created, note))
+    Ok(offline_to_user_profile(created, note, allowed))
 }
 
 #[tauri::command]
@@ -199,8 +199,11 @@ pub async fn select_offline_profile(
     id: String,
 ) -> Result<UserProfile, CommandError> {
     let selected = state.auth().offline_store().select(&id).await?;
-    let note = state.auth().verify_whitelist(&selected.username).await?;
-    Ok(offline_to_user_profile(selected, note))
+    let (allowed, note) = state
+        .auth()
+        .check_whitelist_access(&selected.username)
+        .await;
+    Ok(offline_to_user_profile(selected, note, allowed))
 }
 
 #[tauri::command]

@@ -55,6 +55,7 @@ export interface UserProfile {
   capeUrl: string | null;
   entitlementVerified: boolean;
   invitationNote: string | null;
+  whitelisted?: boolean;
 }
 
 export interface OfflineProfile {

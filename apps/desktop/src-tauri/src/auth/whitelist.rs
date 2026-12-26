@@ -9,7 +9,7 @@ use crate::error::{LauncherError, LauncherResult};
 use crate::fs::atomic_write;
 
 pub const ADMIN_USERNAME: &str = "xPolinomias";
-pub const NOT_INVITED_MESSAGE: &str = "Tu no has sido invitado a ninguna serie de Noise";
+pub const NOT_INVITED_MESSAGE: &str = "No has sido invitado a participar en alguna serie de Noise";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,6 +60,14 @@ impl WhitelistStore {
 
     pub fn is_admin(username: &str) -> bool {
         username.trim().eq_ignore_ascii_case(ADMIN_USERNAME)
+    }
+
+    /// Non-throwing access check returning `(allowed, invitation_note)`.
+    pub async fn check_access(&self, http: &Client, username: &str) -> (bool, Option<String>) {
+        match self.verify_allowed(http, username).await {
+            Ok(note) => (true, note),
+            Err(_) => (false, None),
+        }
     }
 
     /// Checks whether `username` is allowed to sign in to Noise Launcher, returning any invitation note.
