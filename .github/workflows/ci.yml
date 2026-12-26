@@ -38,5 +38,14 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build NoiseAuthBridge sidecar
+        shell: pwsh
+        run: |
+          dotnet build apps/auth-bridge/NoiseAuthBridge.csproj -c Release
+          New-Item -ItemType Directory -Force -Path apps/desktop/src-tauri/binaries | Out-Null
+          Copy-Item apps/auth-bridge/bin/Release/net8.0-windows10.0.19041.0/NoiseAuthBridge.exe apps/desktop/src-tauri/binaries/NoiseAuthBridge-x86_64-pc-windows-msvc.exe -Force
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace
