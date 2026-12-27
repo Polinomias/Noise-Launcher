@@ -2,8 +2,34 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // All reads and writes go through the NestJS backend via Firebase Admin SDK.
-    // Direct client SDK access to Firestore is denied by default.
+    // Public read-only collections for the desktop launcher (no tokens or secrets stored here).
+    // All writes still go through the NestJS backend via Firebase Admin SDK.
+    match /whitelist/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /news/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /modpacks/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /modpackVersions/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /versionFiles/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /launcherReleases/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // All other collections (users, auditLogs, etc.) remain completely private.
     match /{document=**} {
       allow read, write: if false;
     }

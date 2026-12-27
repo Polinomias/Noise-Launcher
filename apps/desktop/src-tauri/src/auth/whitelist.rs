@@ -10,6 +10,7 @@ use crate::fs::atomic_write;
 
 pub const ADMIN_USERNAME: &str = "xPolinomias";
 pub const NOT_INVITED_MESSAGE: &str = "No has sido invitado a participar en alguna serie de Noise";
+const DEFAULT_FIREBASE_PROJECT_ID: &str = "minecraftlauncher-74557";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +33,163 @@ struct RemoteWhitelistCheck {
     allowed: bool,
     message: Option<String>,
     note: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FirestoreStringVal {
+    #[serde(rename = "stringValue")]
+    string_value: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FirestoreWhitelistFields {
+    id: Option<FirestoreStringVal>,
+    username: Option<FirestoreStringVal>,
+    notes: Option<FirestoreStringVal>,
+    #[serde(rename = "addedBy")]
+    added_by: Option<FirestoreStringVal>,
+    #[serde(rename = "createdAt")]
+    created_at: Option<FirestoreStringVal>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FirestoreDocument {
+    name: Option<String>,
+    fields: Option<FirestoreWhitelistFields>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FirestoreQueryRow {
+    document: Option<FirestoreDocument>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FirestoreListResponse {
+    documents: Option<Vec<FirestoreDocument>>,
+}
+
+fn resolve_firebase_project_id() -> String {
+    std::env::var("NOISE_FIREBASE_PROJECT_ID")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_FIREBASE_PROJECT_ID.to_string())
+}
+
+async fn query_firestore_whitelist_field(
+    http: &Client,
+    project_id: &str,
+    field_path: &str,
+    value: &str,
+) -> Option<Option<Option<String>>> {
+    let url = format!(
+        "https://firestore.googleapis.com/v1/projects/{project_id}/databases/(default)/documents:runQuery"
+    );
+    let body = serde_json::json!({
+        "structuredQuery": {
+            "from": [{ "collectionId": "whitelist" }],
+            "where": {
+                "fieldFilter": {
+                    "field": { "fieldPath": field_path },
+                    "op": "EQUAL",
+                    "value": { "stringValue": value }
+                }
+            },
+            "limit": 1
+        }
+    });
+
+    let resp = http
+        .post(&url)
+        .json(&body)
+        .timeout(std::time::Duration::from_secs(4))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let rows = resp.json::<Vec<FirestoreQueryRow>>().await.ok()?;
+    if let Some(doc) = rows.into_iter().find_map(|r| r.document) {
+        let note = doc
+            .fields
+            .and_then(|f| f.notes)
+            .and_then(|n| n.string_value)
+            .filter(|s| !s.trim().is_empty());
+        return Some(Some(note));
+    }
+    Some(None)
+}
+
+async fn check_firestore_whitelist(
+    http: &Client,
+    username: &str,
+) -> Option<Result<Option<String>, ()>> {
+    let project_id = resolve_firebase_project_id();
+    let lower = username.trim().to_lowercase();
+    match query_firestore_whitelist_field(http, &project_id, "usernameLower", &lower).await {
+        Some(Some(note)) => return Some(Ok(note)),
+        Some(None) => {
+            if let Some(Some(note)) =
+                query_firestore_whitelist_field(http, &project_id, "username", username.trim())
+                    .await
+            {
+                return Some(Ok(note));
+            }
+            return Some(Err(()));
+        }
+        None => None,
+    }
+}
+
+async fn list_firestore_whitelist(http: &Client) -> Option<Vec<WhitelistEntry>> {
+    let project_id = resolve_firebase_project_id();
+    let url = format!(
+        "https://firestore.googleapis.com/v1/projects/{project_id}/databases/(default)/documents/whitelist?pageSize=200"
+    );
+    let resp = http
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(4))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let list = resp.json::<FirestoreListResponse>().await.ok()?;
+    let entries = list
+        .documents
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|doc| {
+            let fields = doc.fields?;
+            let username = fields.username?.string_value?;
+            let doc_id = fields
+                .id
+                .and_then(|v| v.string_value)
+                .or_else(|| {
+                    doc.name
+                        .and_then(|n| n.rsplit('/').next().map(str::to_string))
+                })
+                .unwrap_or_else(|| username.clone());
+            Some(WhitelistEntry {
+                id: doc_id,
+                username,
+                notes: fields
+                    .notes
+                    .and_then(|v| v.string_value)
+                    .filter(|s| !s.trim().is_empty()),
+                added_by: fields
+                    .added_by
+                    .and_then(|v| v.string_value)
+                    .unwrap_or_else(|| ADMIN_USERNAME.to_string()),
+                created_at: fields
+                    .created_at
+                    .and_then(|v| v.string_value)
+                    .unwrap_or_default(),
+            })
+        })
+        .collect();
+    Some(entries)
 }
 
 /// Manages launcher access whitelist (backed by remote API when available, plus local store).
@@ -77,6 +235,10 @@ impl WhitelistStore {
         username: &str,
     ) -> LauncherResult<Option<String>> {
         let trimmed = username.trim();
+        if Self::is_admin(trimmed) {
+            return Ok(None);
+        }
+
         let base = resolve_backend_url();
         let url = format!(
             "{}/auth/whitelist/check?username={}",
@@ -101,6 +263,10 @@ impl WhitelistStore {
             }
         }
 
+        if let Some(Ok(note)) = check_firestore_whitelist(http, trimmed).await {
+            return Ok(note);
+        }
+
         let data = self.load().await?;
         if let Some(entry) = data
             .entries
@@ -108,10 +274,6 @@ impl WhitelistStore {
             .find(|e| e.username.eq_ignore_ascii_case(trimmed))
         {
             return Ok(entry.notes.clone().filter(|n| !n.trim().is_empty()));
-        }
-
-        if Self::is_admin(trimmed) {
-            return Ok(None);
         }
 
         Err(LauncherError::Validation(NOT_INVITED_MESSAGE.to_string()))
@@ -134,6 +296,10 @@ impl WhitelistStore {
                     }
                 }
             }
+        }
+        if let Some(entries) = list_firestore_whitelist(http).await {
+            let _ = self.save(&WhitelistFile { entries: entries.clone() }).await;
+            return Ok(entries);
         }
         self.list().await
     }
