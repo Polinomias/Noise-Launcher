@@ -304,6 +304,109 @@ impl WhitelistStore {
         self.list().await
     }
 
+async fn add_firestore_whitelist(
+    http: &Client,
+    target_username: &str,
+    notes: Option<&str>,
+) -> LauncherResult<WhitelistEntry> {
+    let trimmed = target_username.trim();
+    if trimmed.is_empty() {
+        return Err(LauncherError::Validation("El nombre de usuario no puede estar vacío.".into()));
+    }
+    let project_id = resolve_firebase_project_id();
+    let lower = trimmed.to_lowercase();
+
+    if let Some(existing) = list_firestore_whitelist(http).await {
+        if let Some(found) = existing
+            .into_iter()
+            .find(|e| e.username.eq_ignore_ascii_case(trimmed))
+        {
+            return Ok(found);
+        }
+    }
+
+    let id = Uuid::new_v4().to_string();
+    let created_at = chrono::Utc::now().to_rfc3339();
+    let clean_notes = notes.map(str::trim).filter(|s| !s.is_empty());
+
+    let mut fields = serde_json::Map::new();
+    fields.insert("id".to_string(), serde_json::json!({ "stringValue": id }));
+    fields.insert(
+        "username".to_string(),
+        serde_json::json!({ "stringValue": trimmed }),
+    );
+    fields.insert(
+        "usernameLower".to_string(),
+        serde_json::json!({ "stringValue": lower }),
+    );
+    fields.insert(
+        "addedBy".to_string(),
+        serde_json::json!({ "stringValue": ADMIN_USERNAME }),
+    );
+    fields.insert(
+        "createdAt".to_string(),
+        serde_json::json!({ "stringValue": created_at }),
+    );
+    if let Some(note_text) = clean_notes {
+        fields.insert(
+            "notes".to_string(),
+            serde_json::json!({ "stringValue": note_text }),
+        );
+    }
+
+    let url = format!(
+        "https://firestore.googleapis.com/v1/projects/{project_id}/databases/(default)/documents/whitelist?documentId={id}"
+    );
+    let resp = http
+        .post(&url)
+        .json(&serde_json::json!({ "fields": fields }))
+        .timeout(std::time::Duration::from_secs(6))
+        .send()
+        .await
+        .map_err(|err| LauncherError::Internal(format!("No se pudo conectar con Firebase: {err}")))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(LauncherError::Internal(format!(
+            "Firebase rechazó guardar en la whitelist ({status}): {body}"
+        )));
+    }
+
+    Ok(WhitelistEntry {
+        id,
+        username: trimmed.to_string(),
+        notes: clean_notes.map(str::to_string),
+        added_by: ADMIN_USERNAME.to_string(),
+        created_at,
+    })
+}
+
+async fn remove_firestore_whitelist(http: &Client, id: &str) -> LauncherResult<bool> {
+    let project_id = resolve_firebase_project_id();
+    let url = format!(
+        "https://firestore.googleapis.com/v1/projects/{project_id}/databases/(default)/documents/whitelist/{id}"
+    );
+    let resp = http
+        .delete(&url)
+        .timeout(std::time::Duration::from_secs(6))
+        .send()
+        .await
+        .map_err(|err| LauncherError::Internal(format!("No se pudo conectar con Firebase: {err}")))?;
+
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(false);
+    }
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(LauncherError::Internal(format!(
+            "Firebase rechazó eliminar de la whitelist ({status}): {body}"
+        )));
+    }
+    Ok(true)
+}
+
     pub async fn add_remote_or_local(
         &self,
         http: &Client,
@@ -341,7 +444,13 @@ impl WhitelistStore {
                 }
             }
         }
-        self.add(actor_username, target_username, notes).await
+        let entry = Self::add_firestore_whitelist(http, target_username, notes.as_deref()).await?;
+        let mut data = self.load().await.unwrap_or_default();
+        data.entries
+            .retain(|e| !e.username.eq_ignore_ascii_case(&entry.username));
+        data.entries.insert(0, entry.clone());
+        let _ = self.save(&data).await;
+        Ok(entry)
     }
 
     pub async fn remove_remote_or_local(
@@ -361,14 +470,22 @@ impl WhitelistStore {
                 resolve_backend_url().trim_end_matches('/'),
                 id
             );
-            let _ = http
+            if let Ok(resp) = http
                 .delete(&url)
                 .header("x-admin-key", key)
                 .timeout(std::time::Duration::from_secs(5))
                 .send()
-                .await;
+                .await
+            {
+                if resp.status().is_success() {
+                    let _ = self.remove(actor_username, id).await;
+                    return Ok(true);
+                }
+            }
         }
-        self.remove(actor_username, id).await
+        let removed_remote = Self::remove_firestore_whitelist(http, id).await?;
+        let removed_local = self.remove(actor_username, id).await.unwrap_or(false);
+        Ok(removed_remote || removed_local)
     }
 
     pub async fn list(&self) -> LauncherResult<Vec<WhitelistEntry>> {

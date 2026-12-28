@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { CheckCircle2, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import type { WhitelistEntry } from "@noise/shared-types";
 import {
   extractErrorMessage,
@@ -24,6 +24,7 @@ export function WhitelistPage() {
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
 
   const loadWhitelist = useCallback(async () => {
     if (!desktop) return;
@@ -42,18 +43,21 @@ export function WhitelistPage() {
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!desktop || !nick.trim()) return;
+    const addedNick = nick.trim();
     setBusy(true);
     setError(null);
+    setSuccess(null);
     try {
       await launcherApi.addWhitelistUser(
-        nick.trim(),
+        addedNick,
         notes.trim() ? notes.trim() : null,
       );
       setNick("");
       setNotes("");
       await loadWhitelist();
+      setSuccess(`Jugador "${addedNick}" agregado a la whitelist correctamente.`);
     } catch (err) {
-      setError(extractErrorMessage(err, "Failed to add user to whitelist."));
+      setError(extractErrorMessage(err, "No se pudo agregar el usuario a la whitelist."));
     } finally {
       setBusy(false);
     }
@@ -63,12 +67,14 @@ export function WhitelistPage() {
     if (!desktop) return;
     setBusy(true);
     setError(null);
+    setSuccess(null);
     try {
       await launcherApi.removeWhitelistUser(id);
       await loadWhitelist();
+      setSuccess("Jugador eliminado de la whitelist.");
     } catch (err) {
       setError(
-        extractErrorMessage(err, "Failed to remove user from whitelist."),
+        extractErrorMessage(err, "No se pudo eliminar el usuario de la whitelist."),
       );
     } finally {
       setBusy(false);
@@ -95,22 +101,29 @@ export function WhitelistPage() {
         </div>
       )}
 
+      {success && (
+        <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{success}</span>
+        </div>
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <ShieldCheck className="h-4 w-4 text-emerald-400" />
-            Invite Player by Username
+            Invitar jugador por nick
           </CardTitle>
           <CardDescription>
-            Any player not listed here will see: &quot;Tu no has sido invitado a
-            ninguna serie de Noise&quot;.
+            Cualquier jugador que no esté en esta lista verá: &quot;No has sido
+            invitado a participar en alguna serie de Noise&quot;.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleAdd} className="flex flex-wrap gap-2">
             <Input
               type="text"
-              placeholder="Minecraft Nickname (e.g. Notch)"
+              placeholder="Nick de Minecraft (ej. Notch)"
               value={nick}
               onChange={(e) => setNick(e.target.value)}
               disabled={busy}
@@ -126,7 +139,7 @@ export function WhitelistPage() {
             />
             <Button type="submit" disabled={busy || !nick.trim()}>
               <Plus className="h-4 w-4" />
-              Add to Whitelist
+              {busy ? "Agregando..." : "Agregar a la Whitelist"}
             </Button>
           </form>
         </CardContent>
@@ -135,7 +148,7 @@ export function WhitelistPage() {
       <Card>
         <CardHeader>
           <CardTitle className="text-base">
-            Allowed Players ({entries.length + 1})
+            Jugadores permitidos ({entries.length + 1})
           </CardTitle>
           <CardDescription>
             xPolinomias is always allowed as launcher owner.
