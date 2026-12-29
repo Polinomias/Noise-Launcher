@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Check, Download, Pencil, Play, Plus, X } from "lucide-react";
+import {
+  Check,
+  Download,
+  ImagePlus,
+  Pencil,
+  Play,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
 import type {
   InstallProgressEvent,
   InstanceStatus,
@@ -24,6 +33,42 @@ interface VersionsPageProps {
 
 const DEFAULT_BANNER = "/banners/webocraft-returns.jpg";
 
+function normalizeBannerUrl(raw?: string | null): string {
+  const val = raw?.trim() ?? "";
+  if (!val) return DEFAULT_BANNER;
+  if (val.startsWith("http://")) {
+    return val.replace(/^http:\/\//i, "https://");
+  }
+  return val;
+}
+
+function readImageFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("No se pudo leer la imagen."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Archivo de imagen inválido."));
+      img.onload = () => {
+        const maxWidth = 960;
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(String(reader.result));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", 0.85));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export function VersionsPage({ onNavigate, isAdmin }: VersionsPageProps) {
   const desktop = isTauriRuntime();
   const [catalog, setCatalog] = useState<VersionCatalogItem[]>([]);
@@ -46,6 +91,7 @@ export function VersionsPage({ onNavigate, isAdmin }: VersionsPageProps) {
   const [newLoaderVersion, setNewLoaderVersion] = useState("47.4.32");
   const [newBanner, setNewBanner] = useState(DEFAULT_BANNER);
   const [newModsDir, setNewModsDir] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -180,6 +226,21 @@ export function VersionsPage({ onNavigate, isAdmin }: VersionsPageProps) {
     }
   };
 
+  const handleDeleteVersion = async (id: string) => {
+    if (!desktop) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await launcherApi.deleteVersionItem(id);
+      setCatalog(updated);
+      setConfirmDeleteId(null);
+    } catch (err) {
+      setError(extractErrorMessage(err, "No se pudo eliminar la versión."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const pct =
     progress && progress.total > 0
       ? Math.min(1, progress.current / progress.total)
@@ -269,11 +330,33 @@ export function VersionsPage({ onNavigate, isAdmin }: VersionsPageProps) {
                 required
               />
             </div>
-            <Input
-              placeholder="URL del Banner"
-              value={newBanner}
-              onChange={(e) => setNewBanner(e.target.value)}
-            />
+            <div className="flex gap-2">
+              <Input
+                placeholder="URL del Banner (https://...)"
+                value={newBanner}
+                onChange={(e) => setNewBanner(e.target.value)}
+                className="flex-1"
+              />
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 hover:bg-zinc-800 transition-colors">
+                <ImagePlus className="h-3.5 w-3.5 text-emerald-400" />
+                Subir
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      void readImageFileAsDataUrl(f)
+                        .then(setNewBanner)
+                        .catch((err) =>
+                          setError(extractErrorMessage(err, "Error al cargar imagen.")),
+                        );
+                    }
+                  }}
+                />
+              </label>
+            </div>
             <Input
               placeholder="Carpeta de Mods (opcional)"
               value={newModsDir}
@@ -298,7 +381,7 @@ export function VersionsPage({ onNavigate, isAdmin }: VersionsPageProps) {
           const isEditing = editingId === item.id;
           const st = statuses[item.id];
           const isInstalled = st?.installed ?? false;
-          const bannerSrc = item.bannerUrl || DEFAULT_BANNER;
+          const bannerSrc = normalizeBannerUrl(item.bannerUrl);
 
           return (
             <div
@@ -309,6 +392,11 @@ export function VersionsPage({ onNavigate, isAdmin }: VersionsPageProps) {
                 <img
                   src={bannerSrc}
                   alt={item.title}
+                  onError={(e) => {
+                    if (e.currentTarget.src !== window.location.origin + DEFAULT_BANNER) {
+                      e.currentTarget.src = DEFAULT_BANNER;
+                    }
+                  }}
                   className="h-full w-full object-cover object-center"
                 />
                 <div
@@ -316,7 +404,7 @@ export function VersionsPage({ onNavigate, isAdmin }: VersionsPageProps) {
                   className="absolute inset-0 bg-gradient-to-t from-[#0f1116] via-[#0f1116]/45 to-transparent"
                 />
                 {isAdmin && !isEditing && (
-                  <div className="absolute top-3 right-3">
+                  <div className="absolute top-3 right-3 flex items-center gap-2">
                     <Button
                       variant="secondary"
                       size="sm"
@@ -325,6 +413,36 @@ export function VersionsPage({ onNavigate, isAdmin }: VersionsPageProps) {
                       <Pencil className="h-3.5 w-3.5" />
                       Editar Banner y Datos
                     </Button>
+                    {confirmDeleteId === item.id ? (
+                      <div className="flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-[#0f1116]/95 px-2 py-1">
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => void handleDeleteVersion(item.id)}
+                        >
+                          Confirmar
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          Cancelar
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => setConfirmDeleteId(item.id)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Eliminar
+                      </Button>
+                    )}
                   </div>
                 )}
                 <div className="absolute bottom-3 left-5 right-5 flex flex-wrap items-center gap-2">
@@ -386,12 +504,39 @@ export function VersionsPage({ onNavigate, isAdmin }: VersionsPageProps) {
                       />
                     </label>
                     <label className="block space-y-1 text-xs text-zinc-400">
-                      <span>URL del Banner</span>
-                      <Input
-                        placeholder="/banners/webocraft-returns.jpg o https://..."
-                        value={draftBanner}
-                        onChange={(e) => setDraftBanner(e.target.value)}
-                      />
+                      <span>Banner (URL o imagen desde tu PC)</span>
+                      <div className="flex gap-2">
+                        <Input
+                          placeholder="https://... o sube una imagen"
+                          value={draftBanner}
+                          onChange={(e) => setDraftBanner(e.target.value)}
+                          className="flex-1"
+                        />
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 hover:bg-zinc-800 transition-colors">
+                          <ImagePlus className="h-3.5 w-3.5 text-emerald-400" />
+                          Subir
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) {
+                                void readImageFileAsDataUrl(f)
+                                  .then(setDraftBanner)
+                                  .catch((err) =>
+                                    setError(
+                                      extractErrorMessage(
+                                        err,
+                                        "Error al cargar imagen.",
+                                      ),
+                                    ),
+                                  );
+                              }
+                            }}
+                          />
+                        </label>
+                      </div>
                     </label>
                     <label className="block space-y-1 text-xs text-zinc-400">
                       <span>Carpeta de Mods (.jar)</span>

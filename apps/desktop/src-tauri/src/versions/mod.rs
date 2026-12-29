@@ -109,23 +109,60 @@ pub async fn load_version_catalog(config_dir: &Path) -> LauncherResult<Vec<Versi
     Ok(items)
 }
 
+fn normalize_image_url(url: Option<String>) -> Option<String> {
+    url.map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            if s.starts_with("http://") {
+                s.replacen("http://", "https://", 1)
+            } else {
+                s
+            }
+        })
+}
+
 pub async fn update_version_catalog_item(
     config_dir: &Path,
-    item: VersionCatalogItem,
+    mut item: VersionCatalogItem,
 ) -> LauncherResult<Vec<VersionCatalogItem>> {
     validate_instance_id(&item.id)?;
     if item.title.trim().is_empty() {
         return Err(LauncherError::Validation("Version title cannot be empty".into()));
     }
     let mut items = load_version_catalog(config_dir).await?;
+    item.title = item.title.trim().to_string();
+    item.description = item.description.trim().to_string();
+    item.banner_url = normalize_image_url(item.banner_url);
+    item.icon_url = normalize_image_url(item.icon_url);
+    item.mods_source_dir = item.mods_source_dir.filter(|s| !s.trim().is_empty());
+
     if let Some(existing) = items.iter_mut().find(|i| i.id == item.id) {
-        existing.title = item.title.trim().to_string();
-        existing.description = item.description.trim().to_string();
-        existing.banner_url = item.banner_url.filter(|s| !s.trim().is_empty());
-        existing.icon_url = item.icon_url.filter(|s| !s.trim().is_empty());
-        existing.mods_source_dir = item.mods_source_dir.filter(|s| !s.trim().is_empty());
+        existing.title = item.title;
+        existing.description = item.description;
+        existing.banner_url = item.banner_url;
+        existing.icon_url = item.icon_url;
+        existing.mods_source_dir = item.mods_source_dir;
     } else {
         items.push(item);
+    }
+    let path = config_dir.join("version_catalog.json");
+    let bytes = serde_json::to_vec_pretty(&items)?;
+    atomic_write(&path, &bytes).await?;
+    Ok(items)
+}
+
+pub async fn delete_version_catalog_item(
+    config_dir: &Path,
+    id: &str,
+) -> LauncherResult<Vec<VersionCatalogItem>> {
+    validate_instance_id(id)?;
+    let mut items = load_version_catalog(config_dir).await?;
+    let before = items.len();
+    items.retain(|i| i.id != id);
+    if items.len() == before {
+        return Err(LauncherError::Validation(format!(
+            "No se encontró la versión '{id}'."
+        )));
     }
     let path = config_dir.join("version_catalog.json");
     let bytes = serde_json::to_vec_pretty(&items)?;
@@ -187,8 +224,8 @@ pub async fn create_version_catalog_item(
     if item.title.is_empty() {
         return Err(LauncherError::Validation("El título de la versión no puede estar vacío.".into()));
     }
-    item.banner_url = item.banner_url.filter(|s| !s.trim().is_empty());
-    item.icon_url = item.icon_url.filter(|s| !s.trim().is_empty());
+    item.banner_url = normalize_image_url(item.banner_url);
+    item.icon_url = normalize_image_url(item.icon_url);
     item.mods_source_dir = item.mods_source_dir.filter(|s| !s.trim().is_empty());
 
     let mut items = load_version_catalog(config_dir).await?;
@@ -290,6 +327,53 @@ pub async fn load_announcements(
         }
     }
 
+    // Fallback to direct Firestore REST read so all players see announcements without local backend.
+    let fs_url = "https://firestore.googleapis.com/v1/projects/minecraftlauncher-74557/databases/(default)/documents/news?pageSize=50";
+    if let Ok(resp) = http
+        .get(fs_url)
+        .timeout(std::time::Duration::from_secs(4))
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(val) = resp.json::<serde_json::Value>().await {
+                if let Some(docs) = val.get("documents").and_then(|d| d.as_array()) {
+                    let mut items: Vec<AnnouncementItem> = docs
+                        .iter()
+                        .filter_map(|doc| {
+                            let fields = doc.get("fields")?;
+                            let id = fields.get("id")?.get("stringValue")?.as_str()?.to_string();
+                            let title = fields.get("title")?.get("stringValue")?.as_str()?.to_string();
+                            let body = fields.get("body")?.get("stringValue")?.as_str()?.to_string();
+                            let pinned = fields
+                                .get("pinned")
+                                .and_then(|p| p.get("booleanValue"))
+                                .and_then(|b| b.as_bool())
+                                .unwrap_or(false);
+                            let published_at = fields
+                                .get("publishedAt")
+                                .or_else(|| fields.get("createdAt"))
+                                .and_then(|p| p.get("stringValue"))
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            Some(AnnouncementItem {
+                                id,
+                                title,
+                                body,
+                                pinned,
+                                published_at,
+                            })
+                        })
+                        .collect();
+                    items.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+                    let _ = atomic_write(&path, &serde_json::to_vec_pretty(&items)?).await;
+                    return Ok(items);
+                }
+            }
+        }
+    }
+
     if !path.exists() {
         return Ok(vec![]);
     }
@@ -312,9 +396,13 @@ pub async fn publish_announcement(
         ));
     }
 
+    let news_id = uuid::Uuid::new_v4().to_string();
+    let now_iso = chrono::Utc::now().to_rfc3339();
+    let mut synced_backend = false;
+
     if let Some(key) = resolve_admin_key() {
         let url = format!("{}/admin/news", resolve_backend_url().trim_end_matches('/'));
-        let _ = http
+        if let Ok(resp) = http
             .post(&url)
             .header("x-admin-key", key)
             .json(&serde_json::json!({
@@ -322,6 +410,33 @@ pub async fn publish_announcement(
                 "body": clean_body,
                 "pinned": pinned,
                 "publishNow": true,
+            }))
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                synced_backend = true;
+            }
+        }
+    }
+
+    if !synced_backend {
+        let fs_url = format!(
+            "https://firestore.googleapis.com/v1/projects/minecraftlauncher-74557/databases/(default)/documents/news?documentId={news_id}"
+        );
+        let _ = http
+            .post(&fs_url)
+            .json(&serde_json::json!({
+                "fields": {
+                    "id": { "stringValue": news_id },
+                    "title": { "stringValue": clean_title },
+                    "body": { "stringValue": clean_body },
+                    "pinned": { "booleanValue": pinned },
+                    "publishedAt": { "stringValue": now_iso },
+                    "createdAt": { "stringValue": now_iso },
+                    "updatedAt": { "stringValue": now_iso },
+                }
             }))
             .timeout(std::time::Duration::from_secs(5))
             .send()
@@ -338,11 +453,11 @@ pub async fn publish_announcement(
     current.insert(
         0,
         AnnouncementItem {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: news_id,
             title: clean_title,
             body: clean_body,
             pinned,
-            published_at: chrono::Utc::now().to_rfc3339(),
+            published_at: now_iso,
         },
     );
     atomic_write(&path, &serde_json::to_vec_pretty(&current)?).await?;

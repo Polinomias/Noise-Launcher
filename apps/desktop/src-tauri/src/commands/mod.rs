@@ -18,9 +18,9 @@ use crate::updater::{
     check_for_launcher_update, download_and_install_launcher_update, LauncherUpdateInfo,
 };
 use crate::versions::{
-    create_version_catalog_item, load_announcements, load_version_catalog_with_remote,
-    publish_announcement, update_version_catalog_item, AnnouncementItem, ModpackManifest,
-    VersionCatalogItem,
+    create_version_catalog_item, delete_version_catalog_item, load_announcements,
+    load_version_catalog_with_remote, publish_announcement, update_version_catalog_item,
+    AnnouncementItem, ModpackManifest, VersionCatalogItem,
 };
 
 #[derive(Debug, Serialize)]
@@ -282,9 +282,9 @@ pub async fn get_instance_status(
 }
 
 const DEFAULT_REMOTE_MODPACK_ZIP_URL: &str =
-    "https://github.com/Polinomias/Noise-Launcher/releases/download/modpack-1.0.0/mods.zip";
+    "https://github.com/Polinomias/Noise-Launcher/releases/download/modpack-1.0.1/mods.zip";
 const DEFAULT_REMOTE_MODPACK_ZIP_SHA256: &str =
-    "2f1a311c918902d3cfeb6001ea1a70aa98f9de64b34757d9918545f0a27ab4cd";
+    "8345c20f6aedd8c7adad47429a467499b6a3f913f5d27169d40ddf41c8b8af47";
 
 async fn ensure_instance_mods(
     app: &tauri::AppHandle,
@@ -409,7 +409,17 @@ pub async fn launch_minecraft(
         None
     };
     if let Ok(inst_status) = state.minecraft().get_instance_status(&id, state.processes()).await {
-        if inst_status.mods_count == 0 {
+        let marker_path = state
+            .paths()
+            .instances_dir
+            .join(&id)
+            .join(".cache")
+            .join("mods.zip.sha256");
+        let marker_matches = tokio::fs::read_to_string(&marker_path)
+            .await
+            .map(|s| s.trim().eq_ignore_ascii_case(DEFAULT_REMOTE_MODPACK_ZIP_SHA256))
+            .unwrap_or(false);
+        if inst_status.mods_count == 0 || !marker_matches {
             ensure_instance_mods(&app, &state, &id).await?;
         }
     }
@@ -516,6 +526,26 @@ pub async fn update_version_metadata(
         .into());
     }
     Ok(update_version_catalog_item(&state.paths().config_dir, item).await?)
+}
+
+#[tauri::command]
+pub async fn delete_version_item(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<VersionCatalogItem>, CommandError> {
+    let actor = state
+        .auth()
+        .get_active_profile()
+        .await?
+        .map(|p| p.username)
+        .unwrap_or_default();
+    if !crate::auth::whitelist::WhitelistStore::is_admin(&actor) {
+        return Err(LauncherError::Validation(
+            "Solo el administrador xPolinomias puede eliminar versiones.".into(),
+        )
+        .into());
+    }
+    Ok(delete_version_catalog_item(&state.paths().config_dir, &id).await?)
 }
 
 #[tauri::command]

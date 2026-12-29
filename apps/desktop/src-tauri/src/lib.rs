@@ -69,6 +69,7 @@ pub fn run() {
             commands::get_version_catalog,
             commands::create_version_item,
             commands::update_version_metadata,
+            commands::delete_version_item,
             commands::get_announcements,
             commands::create_announcement,
             commands::validate_modpack_manifest,

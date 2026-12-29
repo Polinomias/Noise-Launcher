@@ -164,6 +164,10 @@ export const launcherApi = {
     return invoke<VersionCatalogItem[]>("update_version_metadata", { item });
   },
 
+  deleteVersionItem(id: string): Promise<VersionCatalogItem[]> {
+    return invoke<VersionCatalogItem[]>("delete_version_item", { id });
+  },
+
   getAnnouncements(): Promise<AnnouncementItem[]> {
     return invoke<AnnouncementItem[]>("get_announcements");
   },

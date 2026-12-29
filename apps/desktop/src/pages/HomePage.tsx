@@ -266,28 +266,37 @@ export function HomePage({ core, onNavigate }: HomePageProps) {
           )}
 
           {announcements.length === 0 ? (
-            <p className="text-xs text-zinc-500">
+            <div className="rounded-xl border border-dashed border-white/10 bg-[#0b0d12] p-5 text-center text-xs text-zinc-400">
               No hay anuncios publicados por el momento.
-            </p>
+            </div>
           ) : (
-            <div className="space-y-2.5">
-              {announcements.slice(0, 5).map((item) => (
-                <div
+            <div className="grid gap-3 md:grid-cols-2">
+              {announcements.slice(0, 6).map((item) => (
+                <article
                   key={item.id}
-                  className="rounded-xl border border-white/[0.06] bg-[#08090c] p-3.5 space-y-1"
+                  className={
+                    item.pinned
+                      ? "rounded-xl border border-emerald-500/35 bg-[#12161f] p-4 shadow-md shadow-black/30 space-y-2 transition-colors duration-150 ease-out hover:border-emerald-400/50"
+                      : "rounded-xl border border-white/[0.1] bg-[#10131a] p-4 shadow-md shadow-black/25 space-y-2 transition-colors duration-150 ease-out hover:border-white/20"
+                  }
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-zinc-100">
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-zinc-100 leading-snug">
                       {item.title}
-                    </span>
-                    <span className="text-[11px] text-zinc-500">
-                      {new Date(item.publishedAt).toLocaleDateString()}
-                    </span>
+                    </h3>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {item.pinned && (
+                        <Badge variant="success">Fijado</Badge>
+                      )}
+                      <span className="text-[11px] text-zinc-500">
+                        {new Date(item.publishedAt).toLocaleDateString()}
+                      </span>
+                    </div>
                   </div>
                   <p className="text-xs text-zinc-300 leading-relaxed whitespace-pre-wrap">
                     {item.body}
                   </p>
-                </div>
+                </article>
               ))}
             </div>
           )}
