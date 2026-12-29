@@ -206,6 +206,106 @@ impl MinecraftEngine {
         Ok(total)
     }
 
+    /// Downloads a remote modpack `.zip` (with SHA-256 verification) and safely extracts it into `instances/<id>/mods`.
+    pub async fn sync_remote_mods_zip<F>(
+        &self,
+        instance_id: &str,
+        url: &str,
+        expected_sha256: Option<&str>,
+        downloads: &DownloadManager,
+        on_progress: F,
+    ) -> LauncherResult<usize>
+    where
+        F: Fn(InstallProgressEvent) + Send + Sync + 'static,
+    {
+        validate_instance_id(instance_id)?;
+        let dir = ensure_instance_layout(&self.instances_dir, instance_id).await?;
+        let mods_dir = dir.join("mods");
+        let cache_dir = dir.join(".cache");
+        tokio::fs::create_dir_all(&cache_dir).await?;
+
+        let marker_path = cache_dir.join("mods.zip.sha256");
+        if let Some(expected) = expected_sha256 {
+            let marker_ok = tokio::fs::read_to_string(&marker_path)
+                .await
+                .map(|s| s.trim().eq_ignore_ascii_case(expected))
+                .unwrap_or(false);
+            let has_jars = std::fs::read_dir(&mods_dir)
+                .map(|entries| {
+                    entries
+                        .filter_map(Result::ok)
+                        .any(|e| e.path().extension().and_then(|s| s.to_str()) == Some("jar"))
+                })
+                .unwrap_or(false);
+            if marker_ok && has_jars {
+                return Ok(0);
+            }
+        }
+
+        let zip_path = cache_dir.join("mods.zip");
+        let progress_cb = Arc::new(on_progress);
+        let dl_cb = Arc::clone(&progress_cb);
+        let id_owned = instance_id.to_string();
+
+        progress_cb(InstallProgressEvent {
+            instance_id: id_owned.clone(),
+            stage: "mods".into(),
+            message: "Descargando paquete de mods...".into(),
+            current: 0,
+            total: 100,
+        });
+
+        downloads
+            .download_file(
+                crate::downloads::DownloadRequest {
+                    id: format!("modpack-{instance_id}"),
+                    label: "Paquete de mods".into(),
+                    url: url.to_string(),
+                    destination: zip_path.clone(),
+                    expected_sha256: expected_sha256.map(str::to_string),
+                    max_retries: 3,
+                },
+                move |task| {
+                    let pct = match task.total_bytes {
+                        Some(t) if t > 0 => ((task.downloaded_bytes * 100) / t).min(100) as usize,
+                        _ => 0,
+                    };
+                    dl_cb(InstallProgressEvent {
+                        instance_id: id_owned.clone(),
+                        stage: "mods".into(),
+                        message: format!("Descargando mods ({pct}%)..."),
+                        current: pct,
+                        total: 100,
+                    });
+                },
+            )
+            .await?;
+
+        progress_cb(InstallProgressEvent {
+            instance_id: instance_id.to_string(),
+            stage: "mods".into(),
+            message: "Extrayendo mods en la instancia...".into(),
+            current: 100,
+            total: 100,
+        });
+
+        let zip_clone = zip_path.clone();
+        let mods_clone = mods_dir.clone();
+        let extracted = tokio::task::spawn_blocking(move || {
+            crate::versions::safe_extract_zip(&zip_clone, &mods_clone)
+        })
+        .await
+        .map_err(|err| LauncherError::Internal(format!("Error al extraer mods: {err}")))??;
+
+        if let Some(expected) = expected_sha256 {
+            let _ = tokio::fs::write(&marker_path, expected).await;
+        }
+        let _ = tokio::fs::remove_file(&zip_path).await;
+
+        info!(instance = %instance_id, count = extracted.len(), "Synced remote mods.zip");
+        Ok(extracted.len())
+    }
+
     pub async fn fetch_vanilla_version_json(
         &self,
         mc_version: &str,

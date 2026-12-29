@@ -281,6 +281,57 @@ pub async fn get_instance_status(
         .await?)
 }
 
+const DEFAULT_REMOTE_MODPACK_ZIP_URL: &str =
+    "https://github.com/Polinomias/Noise-Launcher/releases/download/modpack-1.0.0/mods.zip";
+const DEFAULT_REMOTE_MODPACK_ZIP_SHA256: &str =
+    "2f1a311c918902d3cfeb6001ea1a70aa98f9de64b34757d9918545f0a27ab4cd";
+
+async fn ensure_instance_mods(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    id: &str,
+) -> Result<(), LauncherError> {
+    let mut synced_local = false;
+    if let Ok(catalog) =
+        load_version_catalog_with_remote(state.auth().http(), &state.paths().config_dir).await
+    {
+        if let Some(source) = catalog
+            .into_iter()
+            .find(|v| v.id == id)
+            .and_then(|v| v.mods_source_dir)
+        {
+            let src_path = std::path::PathBuf::from(source);
+            if src_path.is_dir() {
+                let app_mods = app.clone();
+                let _ = state
+                    .minecraft()
+                    .sync_local_mods(id, &src_path, move |evt| {
+                        let _ = app_mods.emit("install://progress", evt);
+                    })
+                    .await?;
+                synced_local = true;
+            }
+        }
+    }
+
+    if !synced_local {
+        let app_mods = app.clone();
+        let _ = state
+            .minecraft()
+            .sync_remote_mods_zip(
+                id,
+                DEFAULT_REMOTE_MODPACK_ZIP_URL,
+                Some(DEFAULT_REMOTE_MODPACK_ZIP_SHA256),
+                state.downloads(),
+                move |evt| {
+                    let _ = app_mods.emit("install://progress", evt);
+                },
+            )
+            .await?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn install_version(
     app: tauri::AppHandle,
@@ -297,27 +348,7 @@ pub async fn install_version(
         })
         .await?;
 
-    // If a local modpack folder is configured for this version, sync mods automatically.
-    if let Ok(catalog) =
-        load_version_catalog_with_remote(state.auth().http(), &state.paths().config_dir).await
-    {
-        if let Some(source) = catalog
-            .into_iter()
-            .find(|v| v.id == id)
-            .and_then(|v| v.mods_source_dir)
-        {
-            let src_path = std::path::PathBuf::from(source);
-            if src_path.is_dir() {
-                let app_mods = app.clone();
-                let _ = state
-                    .minecraft()
-                    .sync_local_mods(&id, &src_path, move |evt| {
-                        let _ = app_mods.emit("install://progress", evt);
-                    })
-                    .await?;
-            }
-        }
-    }
+    ensure_instance_mods(&app, &state, &id).await?;
 
     Ok(state
         .minecraft()
@@ -377,6 +408,11 @@ pub async fn launch_minecraft(
     } else {
         None
     };
+    if let Ok(inst_status) = state.minecraft().get_instance_status(&id, state.processes()).await {
+        if inst_status.mods_count == 0 {
+            ensure_instance_mods(&app, &state, &id).await?;
+        }
+    }
     let app_handle = app.clone();
     let app_log = app.clone();
     let pid = state
