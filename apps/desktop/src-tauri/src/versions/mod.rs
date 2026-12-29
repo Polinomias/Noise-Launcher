@@ -109,6 +109,8 @@ pub async fn load_version_catalog(config_dir: &Path) -> LauncherResult<Vec<Versi
     Ok(items)
 }
 
+const FIREBASE_PROJECT_ID: &str = "minecraftlauncher-74557";
+
 fn normalize_image_url(url: Option<String>) -> Option<String> {
     url.map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -121,7 +123,107 @@ fn normalize_image_url(url: Option<String>) -> Option<String> {
         })
 }
 
+async fn upsert_firestore_version(http: &reqwest::Client, item: &VersionCatalogItem) {
+    let loader_str = match item.loader_type {
+        ModLoaderType::Vanilla => "vanilla",
+        ModLoaderType::Forge => "forge",
+        ModLoaderType::Fabric => "fabric",
+        ModLoaderType::NeoForge => "neoforge",
+    };
+    let mut fields = serde_json::Map::new();
+    fields.insert("id".into(), serde_json::json!({ "stringValue": item.id }));
+    fields.insert("title".into(), serde_json::json!({ "stringValue": item.title }));
+    fields.insert("description".into(), serde_json::json!({ "stringValue": item.description }));
+    fields.insert("mcVersion".into(), serde_json::json!({ "stringValue": item.mc_version }));
+    fields.insert("loaderType".into(), serde_json::json!({ "stringValue": loader_str }));
+    fields.insert("loaderVersion".into(), serde_json::json!({ "stringValue": item.loader_version }));
+    if let Some(banner) = &item.banner_url {
+        fields.insert("bannerUrl".into(), serde_json::json!({ "stringValue": banner }));
+    }
+    if let Some(icon) = &item.icon_url {
+        fields.insert("iconUrl".into(), serde_json::json!({ "stringValue": icon }));
+    }
+
+    let url = format!(
+        "https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents/versionCatalog/{}",
+        item.id
+    );
+    let _ = http
+        .patch(&url)
+        .json(&serde_json::json!({ "fields": fields }))
+        .timeout(std::time::Duration::from_secs(6))
+        .send()
+        .await;
+}
+
+async fn delete_firestore_version(http: &reqwest::Client, id: &str) {
+    let url = format!(
+        "https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents/versionCatalog/{id}"
+    );
+    let _ = http
+        .delete(&url)
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await;
+}
+
+async fn fetch_firestore_versions(http: &reqwest::Client) -> Option<Vec<VersionCatalogItem>> {
+    let url = format!(
+        "https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents/versionCatalog?pageSize=50"
+    );
+    let resp = http
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(4))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let val = resp.json::<serde_json::Value>().await.ok()?;
+    let docs = val.get("documents")?.as_array()?;
+    let list = docs
+        .iter()
+        .filter_map(|doc| {
+            let f = doc.get("fields")?;
+            let str_field = |k: &str| {
+                f.get(k)
+                    .and_then(|v| v.get("stringValue"))
+                    .and_then(|s| s.as_str())
+                    .map(str::to_string)
+            };
+            let id = str_field("id")?;
+            let title = str_field("title")?;
+            let description = str_field("description").unwrap_or_default();
+            let mc_version = str_field("mcVersion").unwrap_or_else(|| "1.20.1".into());
+            let loader_type = match str_field("loaderType").unwrap_or_default().as_str() {
+                "vanilla" => ModLoaderType::Vanilla,
+                "fabric" => ModLoaderType::Fabric,
+                "neoforge" => ModLoaderType::NeoForge,
+                _ => ModLoaderType::Forge,
+            };
+            let loader_version = str_field("loaderVersion").unwrap_or_else(|| "47.4.32".into());
+            let banner_url = normalize_image_url(str_field("bannerUrl"));
+            let icon_url = normalize_image_url(str_field("iconUrl"));
+
+            Some(VersionCatalogItem {
+                id,
+                title,
+                description,
+                banner_url,
+                icon_url,
+                mods_source_dir: None,
+                mc_version,
+                loader_type,
+                loader_version,
+            })
+        })
+        .collect();
+    Some(list)
+}
+
 pub async fn update_version_catalog_item(
+    http: &reqwest::Client,
     config_dir: &Path,
     mut item: VersionCatalogItem,
 ) -> LauncherResult<Vec<VersionCatalogItem>> {
@@ -136,6 +238,7 @@ pub async fn update_version_catalog_item(
     item.icon_url = normalize_image_url(item.icon_url);
     item.mods_source_dir = item.mods_source_dir.filter(|s| !s.trim().is_empty());
 
+    let saved_item = item.clone();
     if let Some(existing) = items.iter_mut().find(|i| i.id == item.id) {
         existing.title = item.title;
         existing.description = item.description;
@@ -148,10 +251,12 @@ pub async fn update_version_catalog_item(
     let path = config_dir.join("version_catalog.json");
     let bytes = serde_json::to_vec_pretty(&items)?;
     atomic_write(&path, &bytes).await?;
+    upsert_firestore_version(http, &saved_item).await;
     Ok(items)
 }
 
 pub async fn delete_version_catalog_item(
+    http: &reqwest::Client,
     config_dir: &Path,
     id: &str,
 ) -> LauncherResult<Vec<VersionCatalogItem>> {
@@ -167,6 +272,7 @@ pub async fn delete_version_catalog_item(
     let path = config_dir.join("version_catalog.json");
     let bytes = serde_json::to_vec_pretty(&items)?;
     atomic_write(&path, &bytes).await?;
+    delete_firestore_version(http, id).await;
     Ok(items)
 }
 
@@ -210,6 +316,33 @@ pub async fn load_version_catalog_with_remote(
             }
         }
     }
+
+    if let Some(remote_fs) = fetch_firestore_versions(http).await {
+        let mut changed = false;
+        for rv in remote_fs {
+            if let Some(existing) = items.iter_mut().find(|i| i.id == rv.id) {
+                if existing.title != rv.title
+                    || existing.description != rv.description
+                    || existing.banner_url != rv.banner_url
+                    || existing.icon_url != rv.icon_url
+                {
+                    existing.title = rv.title;
+                    existing.description = rv.description;
+                    existing.banner_url = rv.banner_url;
+                    existing.icon_url = rv.icon_url;
+                    changed = true;
+                }
+            } else {
+                items.push(rv);
+                changed = true;
+            }
+        }
+        if changed {
+            let path = config_dir.join("version_catalog.json");
+            let _ = atomic_write(&path, &serde_json::to_vec_pretty(&items)?).await;
+        }
+    }
+
     Ok(items)
 }
 
@@ -238,6 +371,7 @@ pub async fn create_version_catalog_item(
     items.push(item.clone());
     let path = config_dir.join("version_catalog.json");
     atomic_write(&path, &serde_json::to_vec_pretty(&items)?).await?;
+    upsert_firestore_version(http, &item).await;
 
     // Best-effort publish to remote Firebase Backend when admin key is configured
     if let Some(key) = resolve_admin_key() {

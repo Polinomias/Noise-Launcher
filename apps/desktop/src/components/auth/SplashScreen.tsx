@@ -7,23 +7,18 @@ export function SplashScreen({
 }: SplashScreenProps) {
   return (
     <div className="relative flex h-screen w-screen flex-col items-center justify-center overflow-hidden bg-[#08090c] text-zinc-100 select-none">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute h-96 w-96 rounded-full bg-emerald-500/10 blur-[120px]"
-      />
-
       <div className="noise-enter relative z-10 flex w-72 flex-col items-center gap-5">
         <img
           src="/favicon.ico"
           alt="Noise Launcher"
-          className="h-24 w-24 rounded-2xl object-contain drop-shadow-[0_12px_30px_rgba(0,0,0,0.65)]"
+          className="noise-breathe h-24 w-24 rounded-2xl object-contain"
         />
 
         <div className="text-center space-y-1">
           <h1 className="text-2xl font-bold tracking-tight text-zinc-100">
             Noise Launcher
           </h1>
-          <p className="text-xs font-semibold tracking-wider text-emerald-400 uppercase">
+          <p className="text-xs font-medium text-emerald-400">
             Webocraft: Returns
           </p>
         </div>

@@ -50,7 +50,7 @@ function readImageFileAsDataUrl(file: File): Promise<string> {
       const img = new Image();
       img.onerror = () => reject(new Error("Archivo de imagen inválido."));
       img.onload = () => {
-        const maxWidth = 960;
+        const maxWidth = 800;
         const scale = img.width > maxWidth ? maxWidth / img.width : 1;
         const canvas = document.createElement("canvas");
         canvas.width = Math.round(img.width * scale);
@@ -61,7 +61,7 @@ function readImageFileAsDataUrl(file: File): Promise<string> {
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/jpeg", 0.85));
+        resolve(canvas.toDataURL("image/jpeg", 0.78));
       };
       img.src = String(reader.result);
     };
@@ -377,7 +377,7 @@ export function VersionsPage({ onNavigate, isAdmin }: VersionsPageProps) {
       )}
 
       <div className="space-y-5">
-        {catalog.map((item) => {
+        {catalog.map((item, idx) => {
           const isEditing = editingId === item.id;
           const st = statuses[item.id];
           const isInstalled = st?.installed ?? false;
@@ -386,7 +386,8 @@ export function VersionsPage({ onNavigate, isAdmin }: VersionsPageProps) {
           return (
             <div
               key={item.id}
-              className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0f1116] shadow-xl shadow-black/50"
+              style={{ animationDelay: `${idx * 45}ms` }}
+              className="noise-enter noise-card overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0f1116] shadow-xl shadow-black/50"
             >
               <div className="relative h-48 w-full overflow-hidden">
                 <img

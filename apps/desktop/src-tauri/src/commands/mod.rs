@@ -425,6 +425,7 @@ pub async fn launch_minecraft(
     }
     let app_handle = app.clone();
     let app_log = app.clone();
+    let close_on_launch = settings.close_launcher_on_launch;
     let pid = state
         .minecraft()
         .launch_forge_1201(
@@ -441,6 +442,14 @@ pub async fn launch_minecraft(
             },
         )
         .await?;
+
+    if close_on_launch {
+        let app_exit = app.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+            app_exit.exit(0);
+        });
+    }
 
     Ok(pid)
 }
@@ -525,7 +534,7 @@ pub async fn update_version_metadata(
         )
         .into());
     }
-    Ok(update_version_catalog_item(&state.paths().config_dir, item).await?)
+    Ok(update_version_catalog_item(state.auth().http(), &state.paths().config_dir, item).await?)
 }
 
 #[tauri::command]
@@ -545,7 +554,7 @@ pub async fn delete_version_item(
         )
         .into());
     }
-    Ok(delete_version_catalog_item(&state.paths().config_dir, &id).await?)
+    Ok(delete_version_catalog_item(state.auth().http(), &state.paths().config_dir, &id).await?)
 }
 
 #[tauri::command]

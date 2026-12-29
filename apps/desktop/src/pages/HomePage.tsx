@@ -271,13 +271,14 @@ export function HomePage({ core, onNavigate }: HomePageProps) {
             </div>
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
-              {announcements.slice(0, 6).map((item) => (
+              {announcements.slice(0, 6).map((item, idx) => (
                 <article
                   key={item.id}
+                  style={{ animationDelay: `${idx * 45}ms` }}
                   className={
                     item.pinned
-                      ? "rounded-xl border border-emerald-500/35 bg-[#12161f] p-4 shadow-md shadow-black/30 space-y-2 transition-colors duration-150 ease-out hover:border-emerald-400/50"
-                      : "rounded-xl border border-white/[0.1] bg-[#10131a] p-4 shadow-md shadow-black/25 space-y-2 transition-colors duration-150 ease-out hover:border-white/20"
+                      ? "noise-enter noise-card rounded-xl border border-emerald-500/35 bg-[#12161f] p-4 space-y-2 hover:border-emerald-400/50"
+                      : "noise-enter noise-card rounded-xl border border-white/[0.1] bg-[#10131a] p-4 space-y-2 hover:border-white/20"
                   }
                 >
                   <div className="flex items-start justify-between gap-2">

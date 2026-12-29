@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
-import { AlertCircle, ArrowUpCircle, LogOut, MailCheck, RefreshCw } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowUpCircle,
+  LogOut,
+  MailCheck,
+  Megaphone,
+  RefreshCw,
+} from "lucide-react";
+import type { AnnouncementItem } from "@noise/shared-types";
 import { launcherApi } from "@/services/tauri";
 import { LoginScreen } from "@/components/auth/LoginScreen";
 import { SplashScreen } from "@/components/auth/SplashScreen";
@@ -18,13 +26,52 @@ export function App() {
   const [activeSection, setActiveSection] = useState<NavSection>("home");
   const [forceLoginScreen, setForceLoginScreen] = useState(false);
   const [dismissedNoteKey, setDismissedNoteKey] = useState<string | null>(null);
+  const [unreadAnnouncement, setUnreadAnnouncement] =
+    useState<AnnouncementItem | null>(null);
   const core = useLauncherCore();
 
   useEffect(() => {
     if (!core.activeProfile) {
       setDismissedNoteKey(null);
+      setUnreadAnnouncement(null);
+      return;
     }
-  }, [core.activeProfile]);
+    if (!core.isDesktopRuntime || core.activeProfile.whitelisted === false) {
+      return;
+    }
+    void launcherApi
+      .getAnnouncements()
+      .then((list) => {
+        if (!list.length) return;
+        let readIds: string[] = [];
+        try {
+          const raw = localStorage.getItem("noise_read_announcements");
+          if (raw) readIds = JSON.parse(raw) as string[];
+        } catch {
+          readIds = [];
+        }
+        const nextUnread = list.find((a) => !readIds.includes(a.id)) ?? null;
+        setUnreadAnnouncement(nextUnread);
+      })
+      .catch(() => {});
+  }, [core.activeProfile, core.isDesktopRuntime]);
+
+  const markAnnouncementRead = (id: string) => {
+    try {
+      const raw = localStorage.getItem("noise_read_announcements");
+      const readIds: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+      if (!readIds.includes(id)) {
+        readIds.push(id);
+        localStorage.setItem(
+          "noise_read_announcements",
+          JSON.stringify(readIds),
+        );
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    setUnreadAnnouncement(null);
+  };
 
   if (core.loading) {
     return <SplashScreen message="Iniciando Noise Launcher..." />;
@@ -108,10 +155,6 @@ export function App() {
       />
 
       <main className="relative flex-1 overflow-y-auto">
-        <div
-          aria-hidden
-          className="pointer-events-none fixed right-0 top-0 h-80 w-80 rounded-full bg-emerald-500/[0.04] blur-[120px]"
-        />
         <div className="relative z-10 mx-auto max-w-5xl p-7 space-y-6">
           {core.error && (
             <div className="flex items-center gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
@@ -154,7 +197,7 @@ export function App() {
           aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
         >
-          <div className="noise-enter w-full max-w-md rounded-2xl border border-white/10 bg-[#0f1116] p-6 shadow-2xl shadow-black/80 space-y-4">
+          <div className="noise-modal-enter w-full max-w-md rounded-2xl border border-white/10 bg-[#0f1116] p-6 shadow-2xl shadow-black/80 space-y-4">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                 <MailCheck className="h-5 w-5" />
@@ -182,13 +225,52 @@ export function App() {
         </div>
       )}
 
+      {!showInvitationModal && unreadAnnouncement && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div className="noise-modal-enter w-full max-w-md rounded-2xl border border-emerald-500/30 bg-[#0f1116] p-6 shadow-2xl shadow-black/80 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                <Megaphone className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-zinc-100">
+                  {unreadAnnouncement.title}
+                </h2>
+                <p className="text-xs text-zinc-400">
+                  Anuncio oficial ·{" "}
+                  {new Date(
+                    unreadAnnouncement.publishedAt,
+                  ).toLocaleDateString()}
+                </p>
+              </div>
+            </div>
+
+            <div className="max-h-56 overflow-y-auto rounded-xl border border-white/[0.08] bg-[#08090c] p-4 text-sm text-zinc-200 leading-relaxed whitespace-pre-wrap">
+              {unreadAnnouncement.body}
+            </div>
+
+            <div className="flex justify-end">
+              <Button
+                onClick={() => markAnnouncementRead(unreadAnnouncement.id)}
+              >
+                Leído
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showUpdateModal && core.launcherUpdate && (
         <div
           role="dialog"
           aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
         >
-          <div className="noise-enter w-full max-w-md rounded-2xl border border-white/10 bg-[#0f1116] p-6 shadow-2xl shadow-black/80 space-y-4">
+          <div className="noise-modal-enter w-full max-w-md rounded-2xl border border-white/10 bg-[#0f1116] p-6 shadow-2xl shadow-black/80 space-y-4">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                 <ArrowUpCircle className="h-5 w-5" />
